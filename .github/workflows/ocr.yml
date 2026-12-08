@@ -17,6 +17,13 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          TIME_BUDGET_S: '1500'
+          TIME_BUDGET_S: '1200'
           TEXT_BATCH: '60'
-        run: python3 ocr/extract.py
+        run: python3 ocr/extract.py 2>&1 | tee /tmp/ocr.log
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocr-log
+          path: /tmp/ocr.log
+          retention-days: 7
