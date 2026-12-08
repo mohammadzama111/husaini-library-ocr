@@ -36,19 +36,33 @@ STAGE_DIR = tempfile.mkdtemp(prefix="hfstage_")
 
 
 def flush():
-    """Upload all staged files as ONE commit."""
-    if not os.listdir(STAGE_DIR):
-        return
-    api.upload_folder(folder_path=STAGE_DIR, path_in_repo="texts",
-                      repo_id=HF_DATASET, repo_type="dataset")
-    for f in os.listdir(STAGE_DIR):
-        os.remove(os.path.join(STAGE_DIR, f))
+    """Upload staged files as commits of at most 200 files; retry once after 60s on failure."""
+    files = sorted(os.listdir(STAGE_DIR))
+    for i in range(0, len(files), 200):
+        chunk = files[i:i + 200]
+        d = tempfile.mkdtemp(prefix="hfchunk_")
+        for f in chunk:
+            os.rename(os.path.join(STAGE_DIR, f), os.path.join(d, f))
+        for attempt in (1, 2):
+            try:
+                api.upload_folder(folder_path=d, path_in_repo="texts",
+                                  repo_id=HF_DATASET, repo_type="dataset")
+                break
+            except Exception as e:
+                print("FLUSH FAIL", str(e)[:150])
+                if attempt == 2:
+                    raise
+                time.sleep(60)
 
 
 def upload(book_id, txt_path, meta):
     """Stage texts/<id>.txt and texts/<id>.json for the next flush (no commit here)."""
     with open(txt_path, "rb") as f:
         data = f.read()
+    # sanitize to clean UTF-8 text: HF rejects commits whose .txt files look binary
+    s = data.decode("utf-8", errors="ignore")
+    s = "".join(ch if (ch >= " " or ch in "\n\t\r\f") else " " for ch in s)
+    data = s.encode("utf-8")
     with open(os.path.join(STAGE_DIR, book_id + ".txt"), "wb") as f:
         f.write(data)
     with open(os.path.join(STAGE_DIR, book_id + ".json"), "w") as f:
@@ -110,8 +124,8 @@ def ocr_book(book, meta, txt_path):
         pdf = os.path.join(d, "b.pdf")
         urllib.request.urlretrieve(book["file_url"], pdf)
         pages = pdf_pages(pdf)
-        mode = "ab" if pages_done else "wb"
-        with open(txt_path, mode) as out:
+        mode = "a" if pages_done else "w"
+        with open(txt_path, mode, encoding="utf-8") as out:
             p = pages_done + 1
             while p <= pages and time.time() - START < TIME_BUDGET_S:
                 subprocess.run(["pdftoppm", "-f", str(p), "-l", str(p), "-r", "300",
@@ -175,9 +189,11 @@ def main():
             done_stats["failed"] += 1
     flush()
 
-    # Pass B: OCR (Arabic only) for scanned books
+    # Pass B: OCR (Arabic only) for scanned books; probe cap bounds runtime
+    PROBE_BATCH = int(os.environ.get("PROBE_BATCH", "120"))
+    probed = 0
     for b in books:
-        if time.time() - START > TIME_BUDGET_S:
+        if time.time() - START > TIME_BUDGET_S or probed >= PROBE_BATCH:
             break
         m0 = read_meta(b["id"]) if (b["id"] in txts or b["id"] in metas) else {}
         if m0 and m0.get("pages_done", 0) >= m0.get("pages", 1):
@@ -188,6 +204,7 @@ def main():
             # probe once: only mark deferred if it is actually scanned
             if m0:
                 continue
+            probed += 1
             try:
                 full, pages = extract_text_layer(b)
                 if full is None:
