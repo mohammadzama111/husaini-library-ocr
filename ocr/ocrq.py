@@ -25,7 +25,7 @@ def score(text):
         return 0.0, 0
     return sum(1 for t in toks if t in STOP) / len(toks), len(toks)
 
-PAGE_MIN = float(os.environ.get('PAGE_MIN', '0.20'))   # provisional, calibrate after pilot
+PAGE_MIN = float(os.environ.get('PAGE_MIN', '0.25'))   # calibrated on pilot 1 (approved)
 PAGE_MIN_TOKENS = 25
 BOOK_MIN = float(os.environ.get('BOOK_MIN', '0.60'))   # share of sampled pages that must pass
 

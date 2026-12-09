@@ -1,0 +1,22 @@
+name: ocr-pilot2
+on:
+  workflow_dispatch:
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-ara tesseract-ocr-urd
+      - run: |
+          pip install huggingface_hub
+          pip install "numpy<2" opencv-python-headless==4.10.0.84
+      - name: Pilot
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: python3 ocr/pilot2.py 2>&1 | tee /tmp/pilot2.log
